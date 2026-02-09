@@ -1,0 +1,500 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>❤️OneTwo宝专属❤️</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: black;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="c"></canvas>
+
+    <script>
+        /* ================= Canvas ================= */
+        const canvas = document.getElementById("c");
+        const ctx = canvas.getContext("2d");
+
+        // 全局缩放因子（根据当前屏幕尺寸动态计算）
+        let GLOBAL_SCALE = 1;
+
+        // 使用设备像素比适配移动端（尤其是高 DPR 手机浏览器）
+        function resize(){
+        const dpr = Math.max(window.devicePixelRatio || 1, 1);
+        const cssW = Math.max(1, Math.floor(window.innerWidth));
+        const cssH = Math.max(1, Math.floor(window.innerHeight));
+        canvas.style.width = cssW + "px";
+        canvas.style.height = cssH + "px";
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        // 将上下文缩放到 CSS 像素坐标系，后续所有坐标均按 CSS 像素使用
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // 计算全局缩放：以较短边为基准，900 为参考尺寸（可调），并限制范围避免过小或过大
+        const base = Math.min(cssW, cssH);
+        GLOBAL_SCALE = Math.max(0.6, Math.min(1.6, base / 900));
+        }
+        resize();
+        onresize = resize;
+
+        // 使用 CSS 像素作为中心计算，保证移动端与桌面一致
+        const CX = () => innerWidth / 2;
+        const CY = () => innerHeight / 2;
+
+        /* ================= 心形基函数（不破坏拓扑） ================= */
+        function heartFunc(t, beat){
+        // 使用 GLOBAL_SCALE 对心形几何进行等比例缩放
+        const s = GLOBAL_SCALE;
+        const x = 15 * s * Math.pow(Math.sin(t), 3);
+        const y = -s * (14*Math.cos(t)
+        - 4*Math.cos(2*t)
+        - 2*Math.cos(3*t)
+        - Math.cos(beat*t));
+        return {x, y};
+        }
+
+        /* ================= 3D 投影辅助 ================= */
+        function project3(x, y, z, rotY, baseScale, focal, depthOffset) {
+        // 绕 Y 轴旋转
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+        const xr = x * cosR + z * sinR;
+        const zr = -x * sinR + z * cosR;
+
+        const perspective = focal / (focal + zr + depthOffset);
+        const sx = CX() + xr * baseScale * perspective;
+        const sy = CY() + y  * baseScale * perspective;
+
+        return {sx, sy, perspective, zr};
+        }
+
+        /* ================= 粒子（3D） ================= */
+        class HeartParticle {
+        constructor(side){
+        // side: -1 左瓣, +1 右瓣
+        this.side = side;
+        this.t = Math.random() * Math.PI; // 只采样半区
+        this.r = Math.pow(Math.random(), 0.4); // 内部更密
+        this.size = Math.random() < 0.85 ? 0.6 : 1.0;
+        this.alpha = Math.random() * 0.35 + 0.45;
+
+        this.baseZ = (Math.random() * 2 - 1) * (2 + 6 * this.r);
+        this.phase = Math.random() * Math.PI * 2;
+        }
+
+        update(beat, frame, rotY, pulse){
+        const p = heartFunc(this.t, beat);
+        const fx = p.x * this.side;
+        const fy = p.y;
+
+        const centerFade = Math.min(1, Math.abs(fx) / (0.6 * GLOBAL_SCALE));
+        if (Math.random() > centerFade) return false;
+
+        const d2 = fx*fx + fy*fy;
+        const force = 1 / (Math.pow(d2, 0.45) + 1);
+
+        const z = this.baseZ + Math.sin(frame * 0.02 + this.phase) * (1.5 * this.r);
+        // 将 baseScale 乘以 GLOBAL_SCALE，使心形视觉大小和烟花比例一致
+        const baseScale = 12 * this.r * pulse * GLOBAL_SCALE;
+
+        const proj = project3(
+        fx + force * 1.0 * Math.cos(this.t),
+        fy + force * 1.0 * Math.sin(this.t),
+        z,
+        rotY,
+        baseScale,
+        180,
+        6
+        );
+
+        this.x = proj.sx;
+        this.y = proj.sy;
+        this.persp = proj.perspective;
+        this.zr = proj.zr;
+
+        if (this.persp <= 0.02) return false;
+        return true;
+        }
+
+        draw(){
+        const size = Math.max(0.4, this.size * (0.8 + this.persp * 2.0));
+        const light = Math.max(0, Math.min(1, 0.6 + (this.persp - 0.3) * 1.2));
+        const lightPercent = Math.round(40 + light * 40);
+        ctx.fillStyle = `hsla(6,100%,${lightPercent}%,${this.alpha})`;
+        ctx.fillRect(this.x - size/2, this.y - size/2, size, size);
+        }
+        }
+
+        /* ================= 边缘粒子（用于平滑外弧） ================= */
+        class EdgeParticle {
+        constructor(t, side, jitter){
+        this.t = t;
+        this.side = side;
+        this.jitter = jitter || (Math.random() * 0.4 - 0.2);
+        this.size = Math.random() < 0.6 ? 0.7 : 1.0;
+        this.alpha = 0.45 + Math.random() * 0.25;
+        this.baseZ = -2 + Math.random() * 2;
+        this.phase = Math.random() * Math.PI * 2;
+        }
+
+        update(beat, frame, rotY, pulse){
+        const p = heartFunc(this.t + this.jitter * 0.02, beat);
+        const fx = p.x * this.side;
+        const fy = p.y;
+
+        const scaleOut = 1.02 + 0.015 * Math.sin(frame * 0.12 + this.phase);
+        const ox = fx * scaleOut;
+        const oy = fy * scaleOut;
+
+        const z = this.baseZ + Math.sin(frame * 0.03 + this.phase) * 0.6;
+        const baseScale = 12 * 1.0 * pulse * GLOBAL_SCALE;
+
+        const proj = project3(
+        ox,
+        oy,
+        z,
+        rotY,
+        baseScale,
+        180,
+        6
+        );
+
+        this.x = proj.sx;
+        this.y = proj.sy;
+        this.persp = proj.perspective;
+        this.zr = proj.zr;
+
+        if (this.persp <= 0.03) return false;
+        return true;
+        }
+
+        draw(frame){
+        const pulseGlow = 0.85 + 0.5 * Math.abs(Math.sin(frame * 0.08 + this.phase));
+        const size = Math.max(0.35, this.size * (1.1 + this.persp * 1.6) * pulseGlow);
+        const lightPercent = Math.round(45 + Math.min(35, this.persp * 50));
+        ctx.fillStyle = `hsla(6,100%,${lightPercent}%,${this.alpha})`;
+        ctx.fillRect(this.x - size/2, this.y - size/2, size, size);
+        }
+        }
+
+        /* ================= 心脏系统 ================= */
+        const heart = [];
+        const HEART_COUNT = 2000;
+        for(let i=0;i<HEART_COUNT/2;i++){
+        heart.push(new HeartParticle(-1));
+        heart.push(new HeartParticle(1));
+        }
+
+        const edgeParticles = [];
+        const EDGE_SEGMENTS = 500;
+        for(let s=0; s<2; s++){
+        const side = s === 0 ? -1 : 1;
+        for(let i=0;i<EDGE_SEGMENTS;i++){
+        const t = (i / EDGE_SEGMENTS) * Math.PI;
+        const jitter = (Math.random() - 0.5) * 0.4;
+        edgeParticles.push(new EdgeParticle(t, side, jitter));
+        }
+        }
+
+        // 每帧计算心形在屏幕上的纵向范围（用于避免在心上方/内部爆炸）
+        let heartMinY = Infinity;
+        let heartMaxY = -Infinity;
+
+        let frame = 0;
+        function drawHeart(){
+        const beat = 3 - (1 + Math.cos(frame * 0.08)) * 0.5;
+        const pulse = 1 + Math.sin(frame * 0.14) * 0.12 + (1 - Math.cos(frame * 0.08)) * 0.02;
+        const rotY = Math.sin(frame * 0.007) * 0.35;
+
+        heartMinY = Infinity;
+        heartMaxY = -Infinity;
+
+        ctx.globalCompositeOperation = 'lighter';
+
+        heart.forEach(p=>{
+        if(p.update(beat, frame, rotY, pulse)){
+        p.draw();
+        if(p.y < heartMinY) heartMinY = p.y;
+        if(p.y > heartMaxY) heartMaxY = p.y;
+        }
+        });
+
+        for(let i=0;i<edgeParticles.length;i++){
+        const ep = edgeParticles[i];
+        if(ep.update(beat, frame, rotY, pulse)){
+        ep.draw(frame);
+        if(ep.y < heartMinY) heartMinY = ep.y;
+        if(ep.y > heartMaxY) heartMaxY = ep.y;
+        }
+        }
+
+        ctx.globalCompositeOperation = 'source-over';
+        frame++;
+        }
+
+        /* ================= 烟花（增强版） ================= */
+        // 基于时间的持续发射，适配移动 Edge（防止因帧率差异停发）
+        const MAX_ROCKETS = 30;
+        // 对手机加快发射（可根据需要调小）
+        const SPAWN_MS = 80;
+        let lastSpawnTime = performance.now();
+
+        class Rocket {
+        constructor(){
+        this.x = Math.random() * innerWidth;
+        this.y = innerHeight + 10;
+        // 将速度按 GLOBAL_SCALE 稍作放缩，保证纵向在不同屏幕下行为类似
+        const speedScale = 0.9 + GLOBAL_SCALE * 0.6;
+        this.vx = (Math.random() - 0.5) * 1.0 * Math.max(0.8, GLOBAL_SCALE);
+        this.vy = -(Math.random() * 3 + 8) * speedScale;
+        this.targetY = this.chooseTargetY();
+        this.color = Math.floor(Math.random() * 360);
+        this.type = Math.floor(Math.random() * 3);
+        this.trail = [];
+        this.alive = true;
+        this.startTime = performance.now();
+        }
+        chooseTargetY(){
+        const minGap = 6;
+        let tries = 0;
+        let ty;
+        // 将目标高度范围也按 GLOBAL_SCALE 缩放（保证横竖屏对应比例）
+        const topFactor = 0.12 * GLOBAL_SCALE;
+        const rangeFactor = 0.35 * GLOBAL_SCALE;
+        do {
+        ty = Math.random() * (innerHeight * rangeFactor) + (innerHeight * topFactor);
+        tries++;
+        if(heartMinY === Infinity || heartMaxY === -Infinity) break;
+        if(ty < heartMinY - minGap || ty > heartMaxY + minGap) break;
+        } while(tries < 20);
+        // 回退：若一直命中心形区域，则放在心形上方安全高度
+        if(!(ty < heartMinY - minGap || ty > heartMaxY + minGap) && heartMinY !== Infinity){
+        ty = Math.max(10, heartMinY - innerHeight * 0.12 * GLOBAL_SCALE);
+        }
+        return ty;
+        }
+        update(){
+        this.vy += 0.06 * Math.max(1, GLOBAL_SCALE * 0.9);
+        this.x += this.vx;
+        this.y += this.vy;
+        this.trail.push({x:this.x, y:this.y});
+        if(this.trail.length>8) this.trail.shift();
+
+        if(this.y <= this.targetY){
+        this.alive = false;
+        spawnExplosion(this.x, this.y, this.color, this.type);
+        }
+        if(this.y < -50){
+        this.alive = false;
+        spawnExplosion(this.x, Math.max(10, this.y), this.color, this.type);
+        }
+        // 强制超时爆炸，防止在某些手机浏览器上“卡住”
+        if(performance.now() - this.startTime > 6500){
+        this.alive = false;
+        spawnExplosion(this.x, Math.max(10, this.y), this.color, this.type);
+        }
+        }
+        draw(){
+        ctx.strokeStyle = `hsl(${this.color},90%,70%)`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for(let i=0;i<this.trail.length;i++){
+        const p = this.trail[i];
+        if(i===0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+        ctx.fillStyle = `hsl(${this.color},100%,60%)`;
+        ctx.fillRect(this.x-1.5, this.y-3, 3, 6);
+        }
+        }
+
+        class Particle {
+        constructor(x,y, vx, vy, color, life, size, type, parentType){
+        this.x = x; this.y = y;
+        this.vx = vx; this.vy = vy;
+        this.color = color;
+        this.life = life;
+        this.maxLife = life;
+        this.size = size;
+        this.type = type;
+        this.parentType = parentType;
+        this.alive = true;
+        this.canSpawnSub = true;
+        this.age = 0;
+        }
+        update(){
+        if(this.parentType === 2){
+        this.vy += 0.12 * GLOBAL_SCALE;
+        } else {
+        this.vy += 0.06 * GLOBAL_SCALE;
+        }
+        this.vx *= 0.998;
+        this.vy *= 0.999;
+        this.x += this.vx;
+        this.y += this.vy;
+        this.life--;
+        this.age++;
+        if(this.life<=0) this.alive = false;
+        }
+        draw(){
+        const alpha = Math.max(0, this.life / this.maxLife);
+        if(this.parentType === 2){
+        ctx.fillStyle = `hsla(${this.color},100%,60%,${0.6*alpha})`;
+        ctx.fillRect(this.x, this.y, Math.max(1, this.size*0.6), Math.max(1, this.size*2.0));
+        } else {
+        ctx.fillStyle = `hsla(${this.color},100%,60%,${0.9*alpha})`;
+        ctx.fillRect(this.x - this.size/2, this.y - this.size/2, this.size, this.size);
+        }
+        }
+        }
+
+        const rockets = [];
+        const particles = [];
+        const subParticles = [];
+
+        function spawnExplosion(x, y, hue, type){
+        const baseCount = 70 + Math.floor(Math.random() * 40);
+        if(type === 1){
+        const count = Math.floor(baseCount * 0.7);
+        // 将爆炸速度按 GLOBAL_SCALE 缩放
+        const radiusSpeed = (3 + Math.random() * 2) * GLOBAL_SCALE;
+        for(let i=0;i<count;i++){
+        const a = (i / count) * Math.PI * 2;
+        const vx = Math.cos(a) * (radiusSpeed * (0.9 + Math.random()*0.4));
+        const vy = Math.sin(a) * (radiusSpeed * (0.9 + Math.random()*0.4));
+        const p = new Particle(x + vx*2, y + vy*2, vx, vy, hue + (Math.random()*40-20), 70 + Math.floor(Math.random()*30), 2.2 * GLOBAL_SCALE, 'primary', type);
+        particles.push(p);
+        }
+        } else if(type === 2){
+        const count = Math.floor(baseCount * 0.9);
+        for(let i=0;i<count;i++){
+        const a = Math.random() * Math.PI * 2;
+        const speed = (1.5 + Math.random() * 2.5) * GLOBAL_SCALE;
+        const vx = Math.cos(a) * speed * 0.6;
+        const vy = Math.sin(a) * speed * 0.4 - 1.0 * GLOBAL_SCALE;
+        const p = new Particle(x, y, vx, vy, hue + (Math.random()*50-25), 90 + Math.floor(Math.random()*40), 2.6 * GLOBAL_SCALE, 'primary', type);
+        particles.push(p);
+        }
+        } else {
+        const count = baseCount + Math.floor(Math.random()*40);
+        for(let i=0;i<count;i++){
+        const a = Math.random() * Math.PI * 2;
+        const speed = (1.5 + Math.random() * 4.0) * GLOBAL_SCALE;
+        const vx = Math.cos(a) * speed;
+        const vy = Math.sin(a) * speed;
+        const p = new Particle(x, y, vx, vy, hue + (Math.random()*80-40), 60 + Math.floor(Math.random()*30), 2.4 * GLOBAL_SCALE, 'primary', type);
+        particles.push(p);
+        }
+        }
+        particles.push(new Particle(x, y, 0,0, hue, 14, 6 * GLOBAL_SCALE, 'flash', type));
+        }
+
+        function spawnSubExplosion(parent){
+        const cx = parent.x;
+        const cy = parent.y;
+        const hue = parent.color;
+        const count = 6 + Math.floor(Math.random()*10);
+        for(let i=0;i<count;i++){
+        const a = Math.random() * Math.PI * 2;
+        const speed = (0.7 + Math.random() * 1.8) * GLOBAL_SCALE;
+        const vx = Math.cos(a) * speed + parent.vx*0.2;
+        const vy = Math.sin(a) * speed + parent.vy*0.2;
+        const life = 28 + Math.floor(Math.random()*18);
+        const size = (1.0 + Math.random()*1.4) * GLOBAL_SCALE;
+        const sp = new Particle(cx, cy, vx, vy, hue + (Math.random()*40-20), life, size, 'sub', parent.parentType);
+        subParticles.push(sp);
+        }
+        subParticles.push(new Particle(cx, cy, 0,0, hue, 10, 4.0 * GLOBAL_SCALE, 'subflash', parent.parentType));
+        }
+
+        function updateFireworks(){
+        // 基于性能时间持续发射（处理延迟时补发）
+        const now = performance.now();
+        // 若滞后，补发多枚，保证视觉连续
+        while(now - lastSpawnTime >= SPAWN_MS && rockets.length < MAX_ROCKETS){
+        rockets.push(new Rocket());
+        lastSpawnTime += SPAWN_MS;
+        }
+        // 防止时钟漂移导致长时间无发射（可选）：如果差距过大，重置
+        if(now - lastSpawnTime > 1000) lastSpawnTime = now;
+
+        // 小概率突发增加节奏感（移动端也可保留）
+        if(Math.random() < 0.06 && rockets.length < MAX_ROCKETS) rockets.push(new Rocket());
+
+        for(let i=rockets.length-1;i>=0;i--){
+        const r = rockets[i];
+        r.update();
+        ctx.globalCompositeOperation = 'lighter';
+        r.draw();
+        ctx.globalCompositeOperation = 'source-over';
+        if(!r.alive) rockets.splice(i,1);
+        }
+
+        for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        p.update();
+        if(p.canSpawnSub && p.age > Math.floor(p.maxLife * 0.18) && Math.random() < 0.02){
+        spawnSubExplosion(p);
+        p.canSpawnSub = false;
+        }
+        if(p.canSpawnSub && p.life < Math.floor(p.maxLife * 0.45)){
+        spawnSubExplosion(p);
+        p.canSpawnSub = false;
+        }
+        ctx.globalCompositeOperation = 'lighter';
+        p.draw();
+        ctx.globalCompositeOperation = 'source-over';
+        if(!p.alive) particles.splice(i,1);
+        }
+
+        for(let i=subParticles.length-1;i>=0;i--){
+        const sp = subParticles[i];
+        sp.update();
+        ctx.globalCompositeOperation = 'lighter';
+        sp.draw();
+        ctx.globalCompositeOperation = 'source-over';
+        if(!sp.alive) subParticles.splice(i,1);
+        }
+        }
+
+        /* ================= 手机 Edge 适配额外处理 ================= */
+        // 当页面从后台恢复时，重置 spawn 时间戳，避免一次性产生大量补发或停发
+        document.addEventListener('visibilitychange', ()=> {
+        if(!document.hidden) {
+        lastSpawnTime = performance.now();
+        }
+        });
+
+        // 一些移动浏览器会在首次交互前限制动画/声音策略，确保首次可用：
+        window.addEventListener('touchstart', function onTouch(){
+        // 仅需触发一次
+        lastSpawnTime = performance.now();
+        window.removeEventListener('touchstart', onTouch);
+        }, {passive: true});
+
+        /* ================= 主循环 ================= */
+        function loop(){
+        // 背景与拖影
+        ctx.fillStyle="rgba(0,0,0,0.22)";
+        ctx.fillRect(0,0,innerWidth,innerHeight);
+
+        // 先绘制心形（以便计算 heartMinY/heartMaxY），再更新/绘制烟花
+        drawHeart();
+        updateFireworks();
+
+        requestAnimationFrame(loop);
+        }
+        loop();
+    </script>
+</body>
+</html>
